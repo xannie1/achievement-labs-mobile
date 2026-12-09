@@ -366,6 +366,7 @@ struct SettingsView: View {
                 }.pickerStyle(.menu).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal).padding(.vertical,8)
                 Form {
                     if category == .account { accountSettings }
+                    if category == .gamerpic { gamerpicSettings }
                     SyncSettings(category:category)
                     if category == .library { librarySettings }
                     if category == .app { appSettings }
@@ -429,6 +430,11 @@ struct SettingsView: View {
                     Button("Test & save mobile event token") { Task { await m.testMobileEventToken() } }.disabled(m.account == nil || m.busy || m.refreshingSignIn || m.running || m.presenceRunning)
                     Text(m.eventTokenProbeStatus.isEmpty ? "Experimental: uses this device’s Xbox iOS browser sign-in. Requests token issuance only; no achievement events. An existing token is retained on failure." : m.eventTokenProbeStatus).font(.caption).foregroundStyle(.secondary)
                     Text("Stored in the iOS Keychain for this device. Changing accounts clears the previous account's event token from the active session. Retrieval from other apps is not available.").font(.caption).foregroundStyle(.secondary)
+                }.listRowBackground(LabsGlassSurface())
+    }
+    @ViewBuilder private var gamerpicSettings: some View {
+                Section("Current picture") {
+                    HStack(spacing: 12) { GameArt(url: m.account?.gamerpic ?? "", size: 64).clipShape(Circle()); VStack(alignment: .leading, spacing: 2) { Text(m.account?.gamertag ?? "Not signed in").font(.headline); Text("Shown on every Xbox surface.").font(.caption).foregroundStyle(.secondary) } }
                 }.listRowBackground(LabsGlassSurface())
                 Section("Xbox 360 gamerpic") {
                     TextField("Paste an xboxgamer.pics picture link",text: $gamerpicURL).textInputAutocapitalization(.never).autocorrectionDisabled()
