@@ -437,6 +437,7 @@ struct SettingsView: View {
                     HStack(spacing: 12) { GameArt(url: m.account?.gamerpic ?? "", size: 64).clipShape(Circle()); VStack(alignment: .leading, spacing: 2) { Text(m.account?.gamertag ?? "Not signed in").font(.headline); Text("Shown on every Xbox surface.").font(.caption).foregroundStyle(.secondary) } }
                 }.listRowBackground(LabsGlassSurface())
                 Section("Xbox 360 gamerpic") {
+                    NavigationLink("Browse 360 gamerpics") { GamerpicGalleryView() }
                     TextField("Paste an xboxgamer.pics picture link",text: $gamerpicURL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if let preview = URL(string: gamerpicURL.trimmingCharacters(in: .whitespacesAndNewlines)), preview.scheme == "https" {
                         HStack(spacing: 12) { GameArt(url: preview.absoluteString, size: 64).clipShape(RoundedRectangle(cornerRadius: 8)); Text("This picture becomes your profile picture on every Xbox surface.").font(.caption).foregroundStyle(.secondary) }

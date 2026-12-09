@@ -68,6 +68,7 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
     @Published var sessionStatus = ""
     @Published var eventTokenProbeStatus = ""
     @Published var gamerpicStatus = ""
+    @Published var gamerpicCatalog: [GamerpicTitle] = []
     @Published var spoofDiagnostics = ""
     @AppStorage("launchPage") var launchPage = 4
     @AppStorage("rememberSignIn") var rememberSignIn = true
@@ -347,15 +348,33 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
     /// app undoes it.
     func setXbox360Gamerpic(_ input: String) async {
         guard let current = account, !busy, !running, !presenceRunning else { return }
+        do { try await applyXbox360Gamerpic(tileKey: Xbox360Gamerpic.tileKey(fromPicURL: input), account: current) }
+        catch { gamerpicStatus = error.localizedDescription }
+    }
+    /// Sets the account's displayed picture to the catalog entry picked in
+    /// the gamerpic gallery. Same write as the pasted-link path.
+    func setXbox360Gamerpic(titleID: String, picID: String) async {
+        guard let current = account, !busy, !running, !presenceRunning else { return }
+        do { try await applyXbox360Gamerpic(tileKey: Xbox360Gamerpic.tileKey(titleID: titleID, picID: picID), account: current) }
+        catch { gamerpicStatus = error.localizedDescription }
+    }
+    private func applyXbox360Gamerpic(tileKey: String, account current: Account) async throws {
         busy = true; defer { busy = false }
-        do {
-            let key = try Xbox360Gamerpic.tileKey(fromPicURL: input)
-            try await api.setXbox360Gamerpic(current, tileKey: key)
-            gamerpicStatus = "Xbox 360 gamerpic set. It may take a while to appear on every surface; choose any picture in the Xbox app to undo it."
-            if let fresh = try? await api.connect(current.authorization), fresh.xuid == current.xuid, var updated = account, updated.xuid == current.xuid {
-                updated.gamerpic = fresh.gamerpic; updated.gamerscore = fresh.gamerscore; try? saveAccount(updated)
-            }
-        } catch { gamerpicStatus = error.localizedDescription }
+        try await api.setXbox360Gamerpic(current, tileKey: tileKey)
+        gamerpicStatus = "Xbox 360 gamerpic set. It may take a while to appear on every surface; choose any picture in the Xbox app to undo it."
+        if let fresh = try? await api.connect(current.authorization), fresh.xuid == current.xuid, var updated = account, updated.xuid == current.xuid {
+            updated.gamerpic = fresh.gamerpic; updated.gamerscore = fresh.gamerscore; try? saveAccount(updated)
+        }
+    }
+    /// Loads the bundled Xbox 360 gamerpic catalog once, the first time the
+    /// gallery is opened. A missing or unreadable file leaves the gallery
+    /// empty; the pasted-link path keeps working either way.
+    func loadGamerpicCatalog() {
+        guard gamerpicCatalog.isEmpty,
+              let url = Bundle.main.resourceURL?.appendingPathComponent("Catalogue").appendingPathComponent("gamerpic-catalog.json"),
+              let data = try? Data(contentsOf: url),
+              let titles = try? GamerpicCatalog.load(from: data) else { return }
+        gamerpicCatalog = titles
     }
     func disconnect() async {
         guard !busy else { return }
