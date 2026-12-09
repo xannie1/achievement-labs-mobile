@@ -67,6 +67,7 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
     @Published var refreshingSignIn = false
     @Published var sessionStatus = ""
     @Published var eventTokenProbeStatus = ""
+    @Published var gamerpicStatus = ""
     @Published var spoofDiagnostics = ""
     @AppStorage("launchPage") var launchPage = 4
     @AppStorage("rememberSignIn") var rememberSignIn = true
@@ -162,7 +163,7 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
         if EventTokenLifetime.expiry(next) == nil { next.eventTokenExpiresAt=nil;next.eventTokenExpiryHash=nil }
         if rememberSignIn { try SecureStore.save(JSONEncoder().encode(next),allowBackground:continueQueueInBackground || continueSpoofInBackground) }
         else { next.refreshToken = nil; try SecureStore.remove() }
-        if account?.xuid != next.xuid { eventTokenProbeStatus = "" }
+        if account?.xuid != next.xuid { eventTokenProbeStatus = ""; gamerpicStatus = "" }
         account = next
     }
     private func authorizedAccount(force: Bool = false) async throws -> Account {
@@ -340,6 +341,22 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
         catch { self.error = error.localizedDescription }
     }
     func removeEventToken() { guard var current = account, !running, !busy else { return }; current.eventToken = ""; do { try saveAccount(current) } catch { self.error = error.localizedDescription } }
+    /// Sets the account's displayed picture to an original Xbox 360 gamerpic
+    /// from the xboxgamer.pics archive. The profile service is pointed at the
+    /// existing tile; nothing is uploaded. Choosing any picture in the Xbox
+    /// app undoes it.
+    func setXbox360Gamerpic(_ input: String) async {
+        guard let current = account, !busy, !running, !presenceRunning else { return }
+        busy = true; defer { busy = false }
+        do {
+            let key = try Xbox360Gamerpic.tileKey(fromPicURL: input)
+            try await api.setXbox360Gamerpic(current, tileKey: key)
+            gamerpicStatus = "Xbox 360 gamerpic set. It may take a while to appear on every surface; choose any picture in the Xbox app to undo it."
+            if let fresh = try? await api.connect(current.authorization), fresh.xuid == current.xuid, var updated = account, updated.xuid == current.xuid {
+                updated.gamerpic = fresh.gamerpic; updated.gamerscore = fresh.gamerscore; try? saveAccount(updated)
+            }
+        } catch { gamerpicStatus = error.localizedDescription }
+    }
     func disconnect() async {
         guard !busy else { return }
         busy = true; defer { busy = false }
