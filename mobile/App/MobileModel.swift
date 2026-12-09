@@ -261,7 +261,54 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
             if next.xuid == account?.xuid { next.eventToken = account?.eventToken ?? "" }
             try saveAccount(next); sessionStatus = rememberSignIn && next.refreshToken != nil ? "Sign-in remembered with automatic renewal." : "Session saved; browser sign-in may be needed when it expires."; generation = UUID(); games = []; rows = []; selectedGame = nil; baseCompleted = []; rowResults = [:]; queue = []; titleDetails = [:]; playedHours = [:]; referenceInfo = ""; loadQueue(); loadCompletion()
             status = "Connected as \(next.gamertag). Refresh the library."
+            if next.loginProfile == LoginProfile.ios.rawValue, rememberSignIn, next.refreshToken?.isEmpty == false {
+                // Fetch the event token in the background once, right after
+                // sign-in, so the first event unlock does not have to wait
+                // for it. A saved token that is still current is reused
+                // and no request is made.
+                Task { _ = try? await self.ensureEventToken() }
+            }
         } catch { self.error = error.localizedDescription }
+    }
+    /// Automatic event-token refresh for event-based unlocks.
+    ///
+    /// The saved token is reused while its issued expiry is still in the
+    /// future. A missing or expired token is re-issued through the same
+    /// acquisition flow as the manual "Test & save" button, using the
+    /// remembered Xbox iOS sign-in. The previous token is retained on
+    /// failure, and no achievement event is sent by this call.
+    private var eventTokenTask: Task<Account, Error>?
+    private func eventTokenNeedsRefresh(_ account: Account) -> Bool {
+        if account.eventToken.isEmpty { return true }
+        guard let expiry = EventTokenLifetime.expiry(account) else { return false }
+        return expiry <= Date().addingTimeInterval(60)
+    }
+    func ensureEventToken() async throws -> Account {
+        guard let current = account else { throw LabsError.message("Connect your Xbox account first.") }
+        guard eventTokenNeedsRefresh(current) else { return current }
+        guard rememberSignIn, current.loginProfile == LoginProfile.ios.rawValue, current.refreshToken?.isEmpty == false else {
+            throw LabsError.message("Sign in with Xbox iOS and Remember sign-in enabled on this device first. PC QR/manual sessions cannot run this test.")
+        }
+        if let eventTokenTask { return try await eventTokenTask.value }
+        let version = generation
+        let task = Task { @MainActor [self] () async throws -> Account in
+            defer { eventTokenTask = nil }
+            let next = try await BrowserLogin(profile: .ios).acquireEventToken(current) { rotated in
+                guard version == self.generation, self.account?.xuid == current.xuid, self.rememberSignIn else { throw CancellationError() }
+                var saved = rotated; saved.eventToken = self.account?.eventToken ?? rotated.eventToken
+                try self.saveAccount(saved)
+            }
+            guard version == generation, account?.xuid == current.xuid, rememberSignIn else { throw CancellationError() }
+            try saveAccount(next)
+            eventTokenProbeStatus = "Microsoft issued a matching event token; saved securely. No achievement events were sent. Collector acceptance is not tested."
+            return next
+        }
+        eventTokenTask = task
+        do { return try await task.value }
+        catch {
+            eventTokenProbeStatus = ((error as? LabsError)?.errorDescription.map { $0 + " Existing event token retained." }) ?? "Mobile event-token refresh could not complete. Existing event token retained."
+            throw error
+        }
     }
     func testMobileEventToken() async {
         guard !busy, !refreshingSignIn, !running, !presenceRunning, let current = account else { return }
@@ -344,11 +391,18 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
     private func send(_ row: Achievement, game: Game, account: Account, allowBackground: Bool = false) async throws {
         guard foreground || (allowBackground && queueBackgroundAllowed) else { throw CancellationError() }
         if row.eventBased { await prepareEvents(game) }
+        var active = account
+        if row.eventBased {
+            // Refresh a missing or expired event token before the unlock
+            // is checked, so an event achievement is not silently skipped
+            // for a token the app can re-issue itself.
+            active = try await ensureEventToken()
+        }
         if let reason = unavailable(row, game: game) { throw LabsError.message(reason) }
         if row.eventBased {
             guard let catalogue else { throw LabsError.message("Catalogue unavailable.") }
-            let bodies = try catalogue.payloads(title: game.id, achievement: row.id, xuid: account.xuid)
-            for body in bodies { try Task.checkCancellation(); guard foreground || (allowBackground && queueBackgroundAllowed) else { throw CancellationError() }; try await api.sendEvent(body, account: account,route:.windows) }
+            let bodies = try catalogue.payloads(title: game.id, achievement: row.id, xuid: active.xuid)
+            for body in bodies { try Task.checkCancellation(); guard foreground || (allowBackground && queueBackgroundAllowed) else { throw CancellationError() }; try await api.sendEvent(body, account: active,route:.windows) }
         } else { try await api.titleUnlock(row, game: game, account: account) }
     }
     func unlock(_ row: Achievement, game: Game) async { await unlockTogether([row],game:game) }
@@ -356,6 +410,12 @@ final class NotificationPresentation: NSObject, UNUserNotificationCenterDelegate
         guard account != nil, !busy, !running, foreground, !selected.isEmpty else { return }
         busy = true; defer { busy = false }
         do {
+            if selected.contains(where: \.eventBased) {
+                // Give event achievements a token to unlock with before
+                // filtering: without this, a missing or expired token
+                // silently drops them from the selection.
+                do { _ = try await ensureEventToken() } catch { self.error = error.localizedDescription }
+            }
             let active = try await authorizedAccount()
             let eligible = selected.filter { unavailable($0,game:game) == nil }
             // Concurrent achievements, but ordered event recipes within each achievement.
